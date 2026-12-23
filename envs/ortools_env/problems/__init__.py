@@ -19,11 +19,11 @@ Every module exposes the same functions:
 All objectives are minimized and non-negative.
 """
 
-from . import cvrp, cvrptw, jobshop, rcpsp, rostering, tardiness, timetabling
+from . import cvrp, cvrptw, jobshop, qap, rcpsp, rostering, tardiness, timetabling
 
 PROBLEMS = {
     module.NAME: module
-    for module in (jobshop, rcpsp, cvrp, cvrptw, tardiness, rostering, timetabling)
+    for module in (jobshop, rcpsp, cvrp, cvrptw, tardiness, rostering, timetabling, qap)
 }
 
 

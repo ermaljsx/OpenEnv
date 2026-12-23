@@ -7,6 +7,7 @@
 """Tests for the OR-Tools environment: generators, verifiers, references and the MCP episode flow."""
 
 import builtins
+import hashlib
 import json
 import random
 import sys
@@ -19,7 +20,7 @@ pytest.importorskip("fastmcp")
 
 from openenv.core.env_server.mcp_types import CallToolAction, ListToolsAction
 from ortools_env import sandbox
-from ortools_env.problems import jobshop, PROBLEMS, score, tardiness, timetabling
+from ortools_env.problems import jobshop, PROBLEMS, qap, score, tardiness, timetabling
 from ortools_env.server.ortools_environment import ORToolsEnvironment
 
 TINY_SIZES = {
@@ -30,6 +31,7 @@ TINY_SIZES = {
     "tardiness": "n10",
     "rostering": "4x1",
     "timetabling": "c10",
+    "qap": "n5",
 }
 
 
@@ -49,6 +51,88 @@ def test_taillard_generator_reproduces_ta01():
     machines = [7, 13, 5, 8, 4, 3, 11, 12, 9, 15, 10, 14, 6, 1, 2]
     durations = [94, 66, 10, 53, 26, 15, 65, 82, 10, 27, 93, 92, 96, 70, 83]
     assert instance["jobs"][0] == [[m - 1, d] for m, d in zip(machines, durations)]
+
+
+def test_qap_taillard_generator_reproduces_tai12a():
+    # Check both complete matrices against the digest of the parsed QAPLIB tai12a.dat.
+    # https://coral.ise.lehigh.edu/wp-content/uploads/2014/07/data.d/tai12a.dat
+    instance = qap.taillard(12, 123456789)
+    content = json.dumps(instance, sort_keys=True, separators=(",", ":")).encode(
+        "ascii"
+    )
+    assert (
+        hashlib.sha256(content).hexdigest()
+        == "b1149928b410f3a4396aebd973428049f72e965f2fd3c380668a715ecbadf3a9"
+    )
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_qap_generator_uses_both_taillard_designs(seed):
+    n = qap.SIZES["n30"]
+    instance = qap.generate(seed, "n30")
+    assert set(instance) == {"flow", "distance"}
+    assert instance == qap.generate(seed, "n30")
+    for matrix in instance.values():
+        assert len(matrix) == n
+        assert all(len(row) == n for row in matrix)
+        assert all(type(value) is int and value >= 0 for row in matrix for value in row)
+        assert all(matrix[i][i] == 0 for i in range(n))
+    assert instance["distance"] == [
+        list(column) for column in zip(*instance["distance"])
+    ]
+    if seed == 0:
+        assert max(map(max, instance["distance"])) > 99
+        assert instance["flow"] != [list(column) for column in zip(*instance["flow"])]
+    else:
+        assert max(map(max, instance["distance"])) <= 99
+        assert max(map(max, instance["flow"])) <= 99
+        assert instance["flow"] == [list(column) for column in zip(*instance["flow"])]
+
+
+def test_qap_load_baseline_and_reference(tmp_path):
+    dat = tmp_path / "toy.dat"
+    dat.write_text("3\n\n1 2 3\n4 5   6\n7 8 9\n\n1 3 2\n7 9 8\n4 6 5\n")
+    instance = qap.load(str(dat), index=0, n=3)
+    assert instance == {
+        "flow": [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
+        "distance": [[1, 3, 2], [7, 9, 8], [4, 6, 5]],
+    }
+    assert qap.baseline(instance) == 255
+    with pytest.raises(ValueError, match="only one instance"):
+        qap.load(str(dat), index=1)
+    with pytest.raises(ValueError, match="Expected QAPLIB instance size"):
+        qap.load(str(dat), n=2)
+    solution, value, lower_bound = qap.reference(instance, time_limit=5, num_workers=1)
+    assert solution == {"assignment": [1, 2, 0]}
+    assert qap.evaluate(instance, solution) == value == lower_bound == 165
+
+
+@pytest.mark.parametrize(
+    "content", ["", "0", "2 1 2 3 4 5 6 7", "1 0 0 1", "1 -1 0", "1 x 0"]
+)
+def test_qap_load_rejects_malformed_files(tmp_path, content):
+    dat = tmp_path / "bad.dat"
+    dat.write_text(content)
+    with pytest.raises(ValueError):
+        qap.load(str(dat))
+
+
+@pytest.mark.parametrize(
+    "solution",
+    [
+        {},
+        {"assignment": [0, 1, 1]},
+        {"assignment": [0, 1]},
+        {"assignment": [0, 1, 3]},
+        {"assignment": [False, 1, 2]},
+        {"assignment": [0, 1.0, 2]},
+        {"assignment": None},
+    ],
+)
+def test_qap_evaluate_rejects_invalid_permutations(solution):
+    instance = {"flow": [[0] * 3] * 3, "distance": [[0] * 3] * 3}
+    with pytest.raises(ValueError, match="permutation"):
+        qap.evaluate(instance, solution)
 
 
 @pytest.mark.parametrize("problem", sorted(PROBLEMS))
@@ -77,6 +161,7 @@ OPTIMAL_SEEDS = {
     "tardiness": 0,
     "rostering": 2,
     "timetabling": 1,
+    "qap": 0,
 }
 
 

@@ -41,6 +41,7 @@ design, a loader for the standard file format, a pure-Python verifier, and an OR
 | `tardiness` | Single-machine total weighted tardiness | OR-Library (Potts & Van Wassenhove) | `n10` … `n500` | OR-Library `wtN.txt` | CP-SAT (optimum and bound) |
 | `rostering` | Nurse rostering with hard and soft work rules | Rules of `shift_scheduling_sat.py`, random demands and requests | `4x1` … `80x8` (employees x weeks) | — | CP-SAT (optimum and bound) |
 | `timetabling` | Curriculum-based course timetabling | ITC-2007 track 3 rules, generated around a hidden feasible timetable | `c10` … `c150` (courses) | ITC-2007 `.ctt` | CP-SAT (optimum and bound) |
+| `qap` | Quadratic assignment, minimize flow times distance | Taillard uniform and clustered designs | `n5` … `n30` | [QAPLIB](https://coral.ise.lehigh.edu/data-sets/qaplib/) `.dat` | CP-SAT (incumbent and bound) |
 
 The smallest size of each problem is for smoke tests. Every generated instance is reproducible from `(seed, size)`,
 and the generators randomize the structural parameters (resource strength, due-date tightness, depot and customer
@@ -73,6 +74,7 @@ naive solution in `BASELINE` and computes it with `baseline(instance)`:
 | `tardiness` | jobs in index order |
 | `rostering` | first feasible roster CP-SAT finds when all penalties are ignored |
 | `timetabling` | first feasible timetable CP-SAT finds when all penalties are ignored |
+| `qap` | facility `i` goes to location `i` |
 
 The `rostering` and `timetabling` baselines come from a solver, so they can vary with solver time and threads. Precompute
 them with `build_dataset` for stable rewards.
@@ -133,7 +135,7 @@ tools. To train on this environment with GRPO, see
 
 | Argument | Default | Description |
 |---|---|---|
-| `problem` | `"jobshop"` | `jobshop`, `rcpsp`, `cvrp`, `cvrptw`, `tardiness`, `rostering` or `timetabling` |
+| `problem` | `"jobshop"` | `jobshop`, `rcpsp`, `cvrp`, `cvrptw`, `tardiness`, `rostering`, `timetabling` or `qap` |
 | `size` | the problem's default | a key of the problem's `SIZES` |
 | `level` | `1` | `1` (solution) or `2` (algorithm) |
 | `instance` / `instance_seed` | generated from `seed` | an explicit instance, e.g. read with the problem's `load`, or the seed of a generated one |
