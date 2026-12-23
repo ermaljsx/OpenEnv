@@ -66,6 +66,21 @@ def test_qap_taillard_generator_reproduces_tai12a():
     )
 
 
+def test_qap_reference_reaches_tai12a_optimum():
+    # QAPLIB: https://qaplib.mgi.polymtl.ca/
+    instance = qap.taillard(12, 123456789)
+    solution, value, bound = qap.reference(instance, time_limit=5)
+    assert qap.evaluate(instance, solution) == value == 224416
+    assert bound <= value
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+def test_qap_reference_bound_on_both_designs(seed):
+    instance = qap.generate(seed, "n20")
+    solution, value, bound = qap.reference(instance, time_limit=0.25)
+    assert bound <= value == qap.evaluate(instance, solution)
+
+
 @pytest.mark.parametrize("seed", [0, 1])
 def test_qap_generator_uses_both_taillard_designs(seed):
     n = qap.SIZES["n30"]

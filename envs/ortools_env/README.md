@@ -41,7 +41,7 @@ design, a loader for the standard file format, a pure-Python verifier, and an OR
 | `tardiness` | Single-machine total weighted tardiness | OR-Library (Potts & Van Wassenhove) | `n10` … `n500` | OR-Library `wtN.txt` | CP-SAT (optimum and bound) |
 | `rostering` | Nurse rostering with hard and soft work rules | Rules of `shift_scheduling_sat.py`, random demands and requests | `4x1` … `80x8` (employees x weeks) | — | CP-SAT (optimum and bound) |
 | `timetabling` | Curriculum-based course timetabling | ITC-2007 track 3 rules, generated around a hidden feasible timetable | `c10` … `c150` (courses) | ITC-2007 `.ctt` | CP-SAT (optimum and bound) |
-| `qap` | Quadratic assignment, minimize flow times distance | Taillard uniform and clustered designs | `n5` … `n30` | [QAPLIB](https://coral.ise.lehigh.edu/data-sets/qaplib/) `.dat` | CP-SAT (incumbent and bound) |
+| `qap` | Quadratic assignment, minimize flow times distance | Taillard uniform and clustered designs | `n5` … `n30` | [QAPLIB](https://coral.ise.lehigh.edu/data-sets/qaplib/) `.dat` | Iterated swap descent, Gilmore–Lawler bound, CP-SAT for small instances |
 
 The smallest size of each problem is for smoke tests. Every generated instance is reproducible from `(seed, size)`,
 and the generators randomize the structural parameters (resource strength, due-date tightness, depot and customer

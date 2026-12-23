@@ -18,6 +18,7 @@ problem" (1995), section 3.5. https://doi.org/10.1016/0966-8349(95)00008-6
 
 import math
 import random
+from time import monotonic
 
 NAME = "qap"
 
@@ -132,82 +133,86 @@ def baseline(instance: dict) -> int:
     return evaluate(instance, {"assignment": list(range(len(instance["flow"])))})
 
 
-def _swap_start(instance: dict) -> tuple[list[int], int]:
-    flow, distance = instance["flow"], instance["distance"]
-    n = len(flow)
-    assignment = list(range(n))
-    best_assignment = assignment.copy()
-    best_value = baseline(instance)
-    rng = random.Random(0)
-    for _ in range(4):
-        while True:
-            best_delta = 0
-            swap = None
-            for i, a in enumerate(assignment):
-                for j in range(i + 1, n):
-                    b = assignment[j]
-                    delta = (flow[i][i] - flow[j][j]) * (
-                        distance[b][b] - distance[a][a]
-                    )
-                    delta += (flow[i][j] - flow[j][i]) * (
-                        distance[b][a] - distance[a][b]
-                    )
-                    for k, c in enumerate(assignment):
-                        if k != i and k != j:
-                            delta += (flow[i][k] - flow[j][k]) * (
-                                distance[b][c] - distance[a][c]
-                            )
-                            delta += (flow[k][i] - flow[k][j]) * (
-                                distance[c][b] - distance[c][a]
-                            )
-                    if delta < best_delta:
-                        best_delta, swap = delta, (i, j)
-            if swap is None:
+class _SwapSearch:
+    def __init__(self, flow, distance):
+        import numpy as np
+
+        self.flow, self.distance = flow, distance
+        self.i, self.j = np.triu_indices(len(flow), k=1)
+        i, j = self.i, self.j
+        rows = np.arange(len(i))
+        self.outgoing = flow[i] - flow[j]
+        self.incoming = flow.T[i] - flow.T[j]
+        for differences in (self.outgoing, self.incoming):
+            differences[rows, i] = differences[rows, j] = 0
+        if np.array_equal(distance, distance.T):
+            self.outgoing += self.incoming
+            self.incoming = None
+        self.diagonal = flow[i, i] - flow[j, j]
+        self.cross = flow[i, j] - flow[j, i]
+
+    def descent(self, assignment, deadline):
+        """Update the permutation by best improving swaps and return its cost."""
+        i, j = self.i, self.j
+        distance = self.distance
+        value = int((self.flow * distance[assignment[:, None], assignment]).sum())
+        while len(i) and monotonic() < deadline:
+            a, b = assignment[i], assignment[j]
+            rows = distance[b[:, None], assignment] - distance[a[:, None], assignment]
+            delta = (self.outgoing * rows).sum(axis=1)
+            if self.incoming is not None:
+                dist = distance.T
+                columns = dist[b[:, None], assignment] - dist[a[:, None], assignment]
+                delta += (self.incoming * columns).sum(axis=1)
+                delta += self.cross * (distance[b, a] - distance[a, b])
+            delta += self.diagonal * (distance[b, b] - distance[a, a])
+            swap = delta.argmin()
+            if delta[swap] >= 0:
                 break
-            i, j = swap
-            assignment[i], assignment[j] = assignment[j], assignment[i]
-        value = evaluate(instance, {"assignment": assignment})
-        if value < best_value:
-            best_assignment, best_value = assignment.copy(), value
-        rng.shuffle(assignment)
-    return best_assignment, best_value
+            assignment[i[swap]], assignment[j[swap]] = b[swap], a[swap]
+            value += int(delta[swap])
+        return value
 
 
-def reference(
-    instance: dict, time_limit: float, num_workers: int = 8
-) -> tuple[dict, int, int]:
-    """Solve with CP-SAT and return `(solution, objective, lower_bound)`."""
+def _gilmore_lawler(flow, distance):
+    import numpy as np
+    from ortools.graph.python import linear_sum_assignment
+
+    n = len(flow)
+    off_diagonal = ~np.eye(n, dtype=bool)
+    outgoing = np.sort(flow[off_diagonal].reshape(n, n - 1), axis=1)
+    distances = np.sort(distance[off_diagonal].reshape(n, n - 1), axis=1)
+    diagonals = flow.diagonal()[:, None] * distance.diagonal()
+    costs = diagonals + outgoing @ distances[:, ::-1].T
+    assignment = linear_sum_assignment.SimpleLinearSumAssignment()
+    rows, columns = np.indices(costs.shape, dtype=np.int32)
+    assignment.add_arcs_with_cost(rows.ravel(), columns.ravel(), costs.ravel())
+    if assignment.solve() != assignment.OPTIMAL:
+        raise RuntimeError("OR-Tools could not solve the QAP bound assignment.")
+    return costs.tolist(), assignment.optimal_cost()
+
+
+def _prove(instance, hint, hint_value, lower_costs, bound, deadline, num_workers):
     from ortools.sat.python import cp_model
 
     flow, distance = instance["flow"], instance["distance"]
     n = len(flow)
     model = cp_model.CpModel()
-    hint, hint_value = _swap_start(instance)
     # Placement variables and exactly-one constraints as in OR-Tools examples/cpp/qap_sat.cc.
     place = [[model.new_bool_var(f"x_{i}_{a}") for a in range(n)] for i in range(n)]
-    for row in place:
-        model.add_exactly_one(row)
-    for column in zip(*place):
-        model.add_exactly_one(column)
+    for placements in [*place, *zip(*place)]:
+        model.add_exactly_one(placements)
 
     row_costs = []
     for i, row in enumerate(flow):
+        if monotonic() >= deadline:
+            return {"assignment": hint}, hint_value, bound
         hint_cost = sum(row[j] * distance[hint[i]][hint[j]] for j in range(n))
         cost = model.new_int_var(0, hint_value, f"cost_{i}")
         row_costs.append(cost)
         model.add_hint(cost, hint_cost)
-        sorted_flows = sorted(row[j] for j in range(n) if j != i)
-        lower_costs = []
         for a, distance_row in enumerate(distance):
             model.add_hint(place[i][a], a == hint[i])
-            diagonal = row[i] * distance_row[a]
-            other_distances = sorted(
-                (distance_row[b] for b in range(n) if b != a), reverse=True
-            )
-            # Oppositely sorted rows give a lower bound for this placement.
-            lower_costs.append(
-                diagonal + sum(f * d for f, d in zip(sorted_flows, other_distances))
-            )
             objective_terms = [
                 (place[j][b], row[j] * distance_row[b])
                 for j in range(n)
@@ -219,24 +224,76 @@ def reference(
                 [weight for _, weight in objective_terms],
             )
             # Once i goes to a, its outgoing flow cost is linear in the other placements.
-            model.add(cost == diagonal + linear_cost).only_enforce_if(place[i][a])
-        model.add(cost >= cp_model.LinearExpr.weighted_sum(place[i], lower_costs))
-    model.add(sum(row_costs) <= hint_value)
-    model.minimize(sum(row_costs))
+            model.add(cost == row[i] * distance_row[a] + linear_cost).only_enforce_if(
+                place[i][a]
+            )
+        model.add(cost >= cp_model.LinearExpr.weighted_sum(place[i], lower_costs[i]))
+    objective = sum(row_costs)
+    model.add_linear_constraint(objective, bound, hint_value)
+    model.minimize(objective)
 
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = time_limit
     solver.parameters.num_workers = num_workers
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        return {"assignment": hint}, hint_value, bound
+    solver.parameters.max_time_in_seconds = remaining
     status = solver.solve(model)
-    if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        assignment = [
-            next(a for a, var in enumerate(row) if solver.value(var)) for row in place
-        ]
-        solution = {"assignment": assignment}
-        value = evaluate(instance, solution)
-        if status == cp_model.OPTIMAL:
-            return solution, value, value
-        return solution, value, int(solver.best_objective_bound)
+    bound = max(bound, int(solver.best_objective_bound))
     if status == cp_model.UNKNOWN:
-        return {"assignment": hint}, hint_value, int(solver.best_objective_bound)
-    raise RuntimeError(f"CP-SAT could not solve QAP: {solver.status_name(status)}.")
+        return {"assignment": hint}, hint_value, bound
+    if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        raise RuntimeError(f"CP-SAT could not solve QAP: {solver.status_name(status)}.")
+    solution = {
+        "assignment": [
+            next(a for a, x in enumerate(row) if solver.value(x)) for row in place
+        ]
+    }
+    value = evaluate(instance, solution)
+    return solution, value, value if status == cp_model.OPTIMAL else bound
+
+
+def reference(
+    instance: dict, time_limit: float, num_workers: int = 8, *, seed: int = 0
+) -> tuple[dict, int, int]:
+    """Return `(solution, objective, lower_bound)` from seeded search and CP-SAT."""
+    start = monotonic()
+    import numpy as np
+
+    flow = np.asarray(instance["flow"], dtype=np.int64)
+    distance = np.asarray(instance["distance"], dtype=np.int64)
+    n = len(flow)
+    if not n:
+        return {"assignment": []}, 0, 0
+    # Gilmore–Lawler: minimize the oppositely sorted row costs over placements.
+    lower_costs, bound = _gilmore_lawler(flow, distance)
+    prove = n <= 10
+    deadline = start + max(0, time_limit - 0.05)
+    search_deadline = min(deadline, start + 0.6 * time_limit) if prove else deadline
+    search = _SwapSearch(flow, distance)
+    rng = np.random.default_rng(seed)
+    assignment = np.arange(n)
+    best = assignment.copy()
+    best_value = baseline(instance)
+    stale = 0
+    while best_value > bound and stale < 1024 and monotonic() < search_deadline:
+        value = search.descent(assignment, search_deadline)
+        stale += 1
+        if value < best_value:
+            best, best_value = assignment.copy(), value
+            stale = 0
+        # Alternate incumbent perturbations with fresh starts during stagnation.
+        if stale % 24 == 23:
+            assignment = rng.permutation(n)
+        else:
+            if stale % 4 == 0:
+                assignment = best.copy()
+            kick = rng.choice(n, min(n, rng.integers(3, 7)), replace=False)
+            assignment[kick] = assignment[np.roll(kick, 1)]
+
+    best = best.tolist()
+    if prove and best_value > bound and monotonic() < deadline:
+        return _prove(
+            instance, best, best_value, lower_costs, bound, deadline, num_workers
+        )
+    return {"assignment": best}, best_value, bound
