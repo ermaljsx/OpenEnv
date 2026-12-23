@@ -135,6 +135,14 @@ def test_qap_evaluate_rejects_invalid_permutations(solution):
         qap.evaluate(instance, solution)
 
 
+@pytest.mark.parametrize("matrix", ["flow", "distance"])
+def test_qap_evaluate_rejects_missing_matrices(matrix):
+    instance = {"flow": [[0]], "distance": [[0]]}
+    del instance[matrix]
+    with pytest.raises(ValueError, match=rf"missing the `{matrix}` matrix"):
+        qap.evaluate(instance, {"assignment": [0]})
+
+
 @pytest.mark.parametrize("problem", sorted(PROBLEMS))
 def test_generate_is_deterministic(problem):
     module = PROBLEMS[problem]

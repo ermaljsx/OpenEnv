@@ -101,8 +101,13 @@ def load(path: str, index: int = 0, n: int | None = None) -> dict:
 
 
 def evaluate(instance: dict, solution: dict) -> int:
-    """Return the cost over all ordered pairs; raise `ValueError` for invalid assignments."""
-    flow, distance = instance["flow"], instance["distance"]
+    """Return the cost over all ordered pairs, rejecting missing matrices or invalid assignments."""
+    try:
+        flow, distance = instance["flow"], instance["distance"]
+    except KeyError as error:
+        raise ValueError(
+            f"QAP instance is missing the `{error.args[0]}` matrix."
+        ) from error
     assignment = solution.get("assignment")
     n = len(flow)
     if (
